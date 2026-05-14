@@ -15,6 +15,16 @@ export interface ToolCall {
   status: 'running' | 'done';
 }
 
+export type BackgroundTaskStatus = 'running' | 'completed' | 'failed' | 'stopped';
+
+export interface BackgroundEvent {
+  taskId: string;
+  description: string;
+  status: BackgroundTaskStatus;
+  /** Latest stdout event line from the task, if any. */
+  lastEvent?: string;
+}
+
 export interface PendingQuestion {
   toolUseId: string;
   questions: Array<{
@@ -37,6 +47,8 @@ export interface CardState {
   durationMs?: number;
   errorMessage?: string;
   pendingQuestion?: PendingQuestion;
+  /** Background tasks (e.g. Monitor) the agent has spawned during this turn. */
+  backgroundEvents?: BackgroundEvent[];
 }
 
 export interface BotInfo {

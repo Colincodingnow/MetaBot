@@ -4,8 +4,8 @@ import { useState, useCallback, useRef, type ReactNode, type ReactElement } from
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
-import type { CardState, ChatMessage, FileAttachment, ToolCall } from '../../types';
-import { IconCheck, IconChevronDown, IconXCircle, IconTool, IconCopy } from './icons';
+import type { BackgroundEvent, CardState, ChatMessage, FileAttachment, ToolCall } from '../../types';
+import { IconCheck, IconChevronDown, IconXCircle, IconTool, IconCopy, IconSpinner, IconStopFilled, IconBroadcast } from './icons';
 import { FileAttachmentCard } from './FileAttachmentCard';
 import styles from '../ChatView.module.css';
 
@@ -76,8 +76,8 @@ function ToolCallsSection({ toolCalls }: { toolCalls: ToolCall[] }) {
       </div>
       {expanded && (
         <div className={styles.toolCallsList}>
-          {toolCalls.map((tool, i) => (
-            <div key={i} className={styles.toolCallItem}>
+          {toolCalls.map((tool) => (
+            <div key={`${tool.name}-${tool.detail}`} className={styles.toolCallItem}>
               <span className={styles.toolCallIcon}>
                 {tool.status === 'running' ? (
                   <span className={styles.toolCallSpinner} />
@@ -87,6 +87,62 @@ function ToolCallsSection({ toolCalls }: { toolCalls: ToolCall[] }) {
               </span>
               <span className={styles.toolCallName}>{tool.name}</span>
               <span className={styles.toolCallDetail}>{tool.detail}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---- Background Tasks display ---- */
+
+function BackgroundTasksSection({ tasks }: { tasks: BackgroundEvent[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const running = tasks.filter((t) => t.status === 'running').length;
+
+  if (tasks.length === 0) return null;
+
+  function getStatusIcon(status: BackgroundEvent['status']) {
+    switch (status) {
+      case 'running':
+        return <span className={styles.toolCallSpinner} />;
+      case 'completed':
+        return <span className={styles.toolCallCheck}><IconCheck /></span>;
+      case 'failed':
+        return <span className={styles.bgTaskFailed}><IconXCircle /></span>;
+      case 'stopped':
+        return <span className={styles.bgTaskStopped}><IconStopFilled /></span>;
+    }
+  }
+
+  return (
+    <div className={styles.toolCalls}>
+      <div className={styles.toolCallsHeader} onClick={() => setExpanded(!expanded)}>
+        <span className={styles.toolCallIcon}><IconBroadcast /></span>
+        <span>
+          {running > 0
+            ? `${running} background task${running !== 1 ? 's' : ''} running`
+            : `${tasks.length} background task${tasks.length !== 1 ? 's' : ''}`}
+        </span>
+        <span className={`${styles.toolCallsChevron} ${expanded ? styles.toolCallsChevronOpen : ''}`}>
+          <IconChevronDown />
+        </span>
+      </div>
+      {expanded && (
+        <div className={styles.toolCallsList}>
+          {tasks.map((task) => (
+            <div key={task.taskId} className={styles.toolCallItem}>
+              <span className={styles.toolCallIcon}>
+                {getStatusIcon(task.status)}
+              </span>
+              <span className={styles.toolCallName}>{task.description}</span>
+              <span className={styles.toolCallDetail}>
+                <code className={styles.bgTaskId}>{task.taskId}</code>
+                {task.lastEvent && (
+                  <span className={styles.bgTaskLastEvent}> — {task.lastEvent}</span>
+                )}
+              </span>
             </div>
           ))}
         </div>
@@ -200,6 +256,7 @@ export function AssistantMessageView({ msg, onAnswer, onPreview }: AssistantMess
       )}
       <StatusIndicator status={state.status} />
       <ToolCallsSection toolCalls={state.toolCalls} />
+      <BackgroundTasksSection tasks={state.backgroundEvents || []} />
       {state.responseText && (
         <div className={styles.responseContent}>
           <ReactMarkdown

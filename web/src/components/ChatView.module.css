@@ -283,6 +283,33 @@
   font-size: 11px;
 }
 
+/* ═══ Background Tasks ═══ */
+.bgTaskFailed {
+  color: var(--red);
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+.bgTaskStopped {
+  color: var(--text-3);
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+.bgTaskId {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-2);
+  background: var(--surface-2);
+  padding: 1px 4px;
+  border-radius: var(--r-xs);
+}
+
+.bgTaskLastEvent {
+  color: var(--text-3);
+  font-style: italic;
+}
+
 /* ═══ Response Content ═══ */
 .responseContent {
   font-size: calc(14.5px * var(--font-scale));
