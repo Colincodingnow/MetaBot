@@ -22,6 +22,7 @@ export function useWebSocket() {
   const addMessage = useStore((s) => s.addMessage);
   const addMessageAttachment = useStore((s) => s.addMessageAttachment);
   const markRunningMessagesDisconnected = useStore((s) => s.markRunningMessagesDisconnected);
+  const clearDisconnectedErrors = useStore((s) => s.clearDisconnectedErrors);
   const addGroup = useStore((s) => s.addGroup);
   const removeGroup = useStore((s) => s.removeGroup);
   const setGroups = useStore((s) => s.setGroups);
@@ -39,6 +40,17 @@ export function useWebSocket() {
   const reconnectAttempt = useRef(0);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mountedRef = useRef(true);
+
+  // Use refs for setters to avoid stale closures in WebSocket callbacks
+  // when reconnecting after the component has re-rendered
+  const setConnectedRef = useRef(setConnected);
+  const markRunningMessagesDisconnectedRef = useRef(markRunningMessagesDisconnected);
+  const clearDisconnectedErrorsRef = useRef(clearDisconnectedErrors);
+
+  // Keep refs updated on every render
+  setConnectedRef.current = setConnected;
+  markRunningMessagesDisconnectedRef.current = markRunningMessagesDisconnected;
+  clearDisconnectedErrorsRef.current = clearDisconnectedErrors;
 
   const cleanup = useCallback(() => {
     if (heartbeatRef.current) clearInterval(heartbeatRef.current);
@@ -65,7 +77,10 @@ export function useWebSocket() {
     ws.onopen = () => {
       if (!mountedRef.current) return;
       reconnectAttempt.current = 0;
-      setConnected(true);
+      // Use ref to ensure we call the latest setter (avoids stale closure)
+      setConnectedRef.current(true);
+      // Clear any "Connection lost" errors from previous disconnection
+      clearDisconnectedErrorsRef.current();
 
       // Request group list
       ws.send(JSON.stringify({ type: 'list_groups' }));
@@ -332,8 +347,9 @@ export function useWebSocket() {
 
     ws.onclose = () => {
       if (!mountedRef.current) return;
-      setConnected(false);
-      markRunningMessagesDisconnected();
+      // Use refs to ensure we call the latest setters (avoids stale closure)
+      setConnectedRef.current(false);
+      markRunningMessagesDisconnectedRef.current();
       if (heartbeatRef.current) clearInterval(heartbeatRef.current);
 
       // Reconnect with exponential backoff
@@ -346,7 +362,7 @@ export function useWebSocket() {
         if (mountedRef.current) connect();
       }, delay);
     };
-  }, [token, cleanup, setConnected, setBots, updateMessageState, addMessage, addMessageAttachment, markRunningMessagesDisconnected, addGroup, removeGroup, setGroups, setIncomingVoiceCall, addActivityEvent, renameSession, deleteSession, mergeServerSessions, loadServerHistory, setAsrState, setAsrPartialText]);
+  }, [token, cleanup, setConnected, setBots, updateMessageState, addMessage, addMessageAttachment, markRunningMessagesDisconnected, clearDisconnectedErrors, addGroup, removeGroup, setGroups, setIncomingVoiceCall, addActivityEvent, renameSession, deleteSession, mergeServerSessions, loadServerHistory, setAsrState, setAsrPartialText]);
 
   const send = useCallback(
     (msg: WSOutgoingMessage) => {

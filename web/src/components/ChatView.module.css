@@ -112,6 +112,16 @@
   letter-spacing: -0.1px;
 }
 
+.userBubble::selection {
+  background: rgba(255, 255, 255, 0.35);
+  color: #fff;
+}
+
+.userBubble::-moz-selection {
+  background: rgba(255, 255, 255, 0.35);
+  color: #fff;
+}
+
 /* ── System notice ── */
 .systemBubble {
   padding: 5px 16px;

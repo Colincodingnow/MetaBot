@@ -135,6 +135,7 @@ export interface AppStore {
     attachment: import('./types').FileAttachment,
   ) => void;
   markRunningMessagesDisconnected: () => void;
+  clearDisconnectedErrors: () => void;
   clearSessions: () => void;
   getOrCreateBotSession: (botName: string) => string;
   /** Rename a session locally. */
@@ -188,6 +189,12 @@ export interface AppStore {
   sidebarOpen: boolean;
   toggleSidebar: () => void;
   setSidebarOpen: (open: boolean) => void;
+
+  // Streaming ASR
+  asrState: 'idle' | 'connecting' | 'active' | 'error';
+  asrPartialText: string;
+  setAsrState: (state: 'idle' | 'connecting' | 'active' | 'error') => void;
+  setAsrPartialText: (text: string) => void;
 }
 
 export const useStore = create<AppStore>((set, get) => ({
@@ -334,18 +341,41 @@ export const useStore = create<AppStore>((set, get) => ({
 
   markRunningMessagesDisconnected() {
     const sessions = new Map(get().sessions);
-    let changed = false;
+    let anyChanged = false;
     for (const [id, session] of sessions) {
+      let sessionChanged = false;
       const messages = session.messages.map((m) => {
         if (m.type === 'assistant' && m.state && (m.state.status === 'thinking' || m.state.status === 'running')) {
-          changed = true;
+          sessionChanged = true;
+          anyChanged = true;
           return { ...m, state: { ...m.state, status: 'error' as const, errorMessage: 'Connection lost' } };
         }
         return m;
       });
-      if (changed) sessions.set(id, { ...session, messages });
+      if (sessionChanged) sessions.set(id, { ...session, messages });
     }
-    if (changed) {
+    if (anyChanged) {
+      persistSessions(sessions);
+      set({ sessions });
+    }
+  },
+
+  clearDisconnectedErrors() {
+    const sessions = new Map(get().sessions);
+    let anyChanged = false;
+    for (const [id, session] of sessions) {
+      let sessionChanged = false;
+      const messages = session.messages.map((m) => {
+        if (m.type === 'assistant' && m.state?.status === 'error' && m.state.errorMessage === 'Connection lost') {
+          sessionChanged = true;
+          anyChanged = true;
+          return { ...m, state: { ...m.state, status: 'complete' as const, errorMessage: undefined } };
+        }
+        return m;
+      });
+      if (sessionChanged) sessions.set(id, { ...session, messages });
+    }
+    if (anyChanged) {
       persistSessions(sessions);
       set({ sessions });
     }
