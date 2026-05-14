@@ -171,25 +171,39 @@ export class StreamProcessor {
   private processAssistantMessage(message: SDKMessage): void {
     if (!message.message?.content) return;
 
+    const isTopLevel = message.parent_tool_use_id === null || message.parent_tool_use_id === undefined;
+
     for (const block of message.message.content) {
       if (block.type === 'text' && block.text) {
         // Only accumulate text from top-level assistant messages (not subagent)
-        if (message.parent_tool_use_id === null || message.parent_tool_use_id === undefined) {
+        if (isTopLevel) {
           // Full message text replaces accumulated stream text
           this.responseText = block.text;
         }
       } else if (block.type === 'tool_use' && block.name) {
-        this.addToolCall(block.name, block.input);
-        // Detect interactive tools at top level
-        if (message.parent_tool_use_id === null || message.parent_tool_use_id === undefined) {
-          if (block.name === 'AskUserQuestion' && block.id && block.input) {
-            this.extractPendingQuestion(block.id, block.input);
-          } else if (SDK_HANDLED_TOOLS.has(block.name) && block.id) {
-            this._sdkHandledTools.push({ toolUseId: block.id, name: block.name });
-          }
+        // Only add top-level tool calls to the display list.
+        // Subagent tool calls are shown as progress updates on the parent Task tool
+        // instead of appearing as separate entries — this prevents the tool list from
+        // mixing top-level and subagent operations (which caused "thinking" black holes).
+        if (isTopLevel) {
+          this.addToolCall(block.name, block.input);
+        } else {
+          this.updateSubagentProgress(block.name, block.input);
+        }
+        // Extract AskUserQuestion from ALL levels (top-level + subagents).
+        // Subagents (e.g. /metaskill with context:fork) also ask questions that
+        // must be surfaced to the user — filtering them out means the bridge
+        // never detects waiting_for_input, so the question never reaches the UI.
+        if (block.name === 'AskUserQuestion' && block.id && block.input) {
+          this.extractPendingQuestion(block.id, block.input);
+        } else if (isTopLevel && SDK_HANDLED_TOOLS.has(block.name) && block.id) {
+          this._sdkHandledTools.push({ toolUseId: block.id, name: block.name });
         }
       } else if (block.type === 'tool_result') {
-        this.completeCurrentTool();
+        // Only complete top-level tools; subagent results are internal
+        if (isTopLevel) {
+          this.completeCurrentTool();
+        }
       }
     }
   }
@@ -214,8 +228,18 @@ export class StreamProcessor {
       }
     }
 
-    // Only process top-level stream events for content
+    // Only process top-level stream events for content, except
+    // AskUserQuestion which must be extracted from subagents too,
+    // and subagent tool starts which update the parent Task detail.
     if (message.parent_tool_use_id !== null && message.parent_tool_use_id !== undefined) {
+      if (event.type === 'content_block_start') {
+        const block = (event as any).content_block;
+        if (block?.type === 'tool_use' && block.name === 'AskUserQuestion' && block.id && block.input) {
+          this.extractPendingQuestion(block.id, block.input);
+        } else if (block?.type === 'tool_use' && block.name) {
+          this.updateSubagentProgress(block.name, undefined);
+        }
+      }
       return;
     }
 
@@ -327,6 +351,28 @@ export class StreamProcessor {
       }
       this.currentToolName = null;
     }
+  }
+
+  /**
+   * Update the parent tool's detail to show subagent progress.
+   * Instead of adding subagent tools as separate entries (which mixed top-level
+   * and subagent operations), we update the running parent tool (e.g. Task)
+   * so the frontend sees a single entry with changing detail like "→ Read".
+   */
+  private updateSubagentProgress(toolName: string, input: unknown): void {
+    let parentTool: ToolCall | undefined;
+    for (let i = this.toolCalls.length - 1; i >= 0; i--) {
+      if (this.toolCalls[i].status === 'running') {
+        parentTool = this.toolCalls[i];
+        break;
+      }
+    }
+    if (!parentTool) return;
+
+    const detail = input ? formatToolDetail(toolName, input) : '';
+    parentTool.detail = detail
+      ? `→ ${toolName} ${detail}`
+      : `→ ${toolName}`;
   }
 
   private extractPendingQuestion(toolUseId: string, input: unknown): void {

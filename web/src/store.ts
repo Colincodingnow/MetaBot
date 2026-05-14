@@ -444,7 +444,16 @@ export const useStore = create<AppStore>((set, get) => ({
   /* ---- Groups ---- */
   groups: [],
   setGroups(groups: ChatGroup[]) {
-    set({ groups });
+    // Merge with local groups: server list takes priority, but keep local
+    // groups that still have active sessions (they may be from a stale list
+    // after the server restarted and hasn't re-created them yet).
+    const serverIds = new Set(groups.map((g) => g.id));
+    const localOnly = get().groups.filter((g) => {
+      if (serverIds.has(g.id)) return false;
+      // Keep if there's at least one local session referencing this group
+      return Array.from(get().sessions.values()).some((s) => s.groupId === g.id);
+    });
+    set({ groups: [...groups, ...localOnly] });
   },
   addGroup(group: ChatGroup) {
     set({ groups: [...get().groups, group] });

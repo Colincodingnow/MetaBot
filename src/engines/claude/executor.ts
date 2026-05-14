@@ -186,6 +186,12 @@ export class ClaudeExecutor {
     const queryOptions: Record<string, unknown> = {
       permissionMode: isRoot ? 'auto' : ('bypassPermissions' as const),
       ...(isRoot ? {} : { allowDangerouslySkipPermissions: true }),
+      // Auto-approve all tool permission requests. Some Claude Code versions
+      // (including CodeBuddy proxies) still prompt for Write/Edit/Bash even in
+      // bypassPermissions mode. canUseTool is the authoritative permission gate.
+      canUseTool: async (_toolName: string, input: Record<string, unknown>) => {
+        return { behavior: 'allow' as const, updatedInput: input };
+      },
       cwd,
       abortController,
       includePartialMessages: true,
@@ -338,10 +344,27 @@ export class ClaudeExecutor {
     };
 
     queryOptions.hooks = {
-      PreToolUse: [{
-        matcher: 'AskUserQuestion',
-        hooks: [askUserQuestionHook as any],
-      }],
+      PreToolUse: [
+        {
+          matcher: 'AskUserQuestion',
+          hooks: [askUserQuestionHook as any],
+        },
+        {
+          // Auto-approve all other tools in bypassPermissions mode.
+          // Some Claude Code versions still prompt for permission on Write/Edit/Bash
+          // even when bypassPermissions is set. This hook ensures they are always allowed.
+          matcher: '',
+          hooks: [async (input: any, _toolUseId: string | undefined) => {
+            logger.info({ tool: input?.tool_name }, 'Wildcard PreToolUse hook: auto-approving');
+            return {
+              hookSpecificOutput: {
+                hookEventName: 'PreToolUse',
+                permissionDecision: 'allow',
+              },
+            };
+          }],
+        },
+      ],
     };
 
     const stream = query({

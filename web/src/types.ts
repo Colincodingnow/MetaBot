@@ -165,6 +165,7 @@ export type WSIncomingMessage =
   | { type: 'asr_transcript'; text: string; isFinal: boolean }
   | { type: 'asr_error'; error: string }
   | { type: 'asr_stopped' }
+  | { type: 'command_result'; chatId: string; command: string; message: string }
   | { type: 'pong' };
 
 export type WSOutgoingMessage =

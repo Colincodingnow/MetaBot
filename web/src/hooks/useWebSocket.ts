@@ -70,12 +70,24 @@ export function useWebSocket() {
       // Request group list
       ws.send(JSON.stringify({ type: 'list_groups' }));
 
-      // Subscribe to grouptalk chatIds for existing group sessions
+      // Resume subscriptions for active sessions so state updates and
+      // pending questions reach us after a reconnect.
       const store = useStore.getState();
+      const activeChatIds: string[] = [];
       for (const session of store.sessions.values()) {
         if (session.groupId) {
           ws.send(JSON.stringify({ type: 'subscribe_group', groupId: session.groupId, chatId: session.id }));
         }
+        // Collect chatIds that have running/active assistant messages
+        const hasActiveMsg = Array.from(session.messages.values()).some(
+          (m) => m.type === 'assistant' && m.state && m.state.status !== 'complete' && m.state.status !== 'error',
+        );
+        if (hasActiveMsg || session.messages.length > 0) {
+          activeChatIds.push(session.id);
+        }
+      }
+      if (activeChatIds.length > 0) {
+        ws.send(JSON.stringify({ type: 'resume', chatIds: activeChatIds }));
       }
 
       // Start heartbeat
@@ -146,11 +158,14 @@ export function useWebSocket() {
               (s) => s.id === msg.chatId,
             );
             if (session) {
-              const assistantMsg = session.messages.find(
-                (m) => m.id === msg.messageId,
-              );
+              const assistantMsg = msg.messageId
+                ? session.messages.find((m) => m.id === msg.messageId)
+                : [...session.messages].reverse().find(
+                    (m) => m.type === 'assistant' && m.state?.status &&
+                      (m.state.status === 'thinking' || m.state.status === 'running'),
+                  );
               if (assistantMsg) {
-                updateMessageState(msg.chatId, msg.messageId, {
+                updateMessageState(msg.chatId, assistantMsg.id, {
                   ...(assistantMsg.state || {
                     status: 'error',
                     userPrompt: '',
@@ -197,6 +212,31 @@ export function useWebSocket() {
                 timestamp: Date.now(),
               });
             }
+            break;
+          }
+
+          case 'command_result': {
+            // Mark any stuck thinking/running assistant messages as complete
+            const store = useStore.getState();
+            const session = store.sessions.get(msg.chatId);
+            if (session) {
+              for (const m of session.messages) {
+                if (m.type === 'assistant' && m.state?.status &&
+                    (m.state.status === 'thinking' || m.state.status === 'running')) {
+                  store.updateMessageState(msg.chatId, m.id, {
+                    ...m.state,
+                    status: 'complete',
+                    responseText: m.state.responseText || '(cancelled)',
+                  });
+                }
+              }
+            }
+            addMessage(msg.chatId, {
+              id: `cmd-${Date.now()}`,
+              type: 'system',
+              text: `**${msg.command}** — ${msg.message}`,
+              timestamp: Date.now(),
+            });
             break;
           }
 

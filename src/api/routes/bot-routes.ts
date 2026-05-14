@@ -144,6 +144,7 @@ export async function handleBotRoutes(
         const sender = new NullSender();
         const bridge = new MessageBridge(config, logger, sender,
           memoryServerUrl || 'http://localhost:8100', memoryAuthToken);
+        if (ctx.sessionRegistry) bridge.setSessionRegistry(ctx.sessionRegistry);
         registry.register({ name, platform: 'web', config, bridge, sender });
         activated = true;
         logger.info({ name }, 'Web bot activated immediately');

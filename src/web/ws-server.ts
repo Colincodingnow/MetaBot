@@ -55,6 +55,7 @@ type ServerMessage =
   | { type: 'asr_transcript'; text: string; isFinal: boolean }
   | { type: 'asr_error'; error: string }
   | { type: 'asr_stopped' }
+  | { type: 'command_result'; chatId: string; command: string; message: string }
   | { type: 'pong' };
 
 // ─── MIME types for static file serving ────────────────────────────────────
@@ -416,9 +417,14 @@ export function setupWebSocketServer(
       clearInterval(heartbeat);
       // Clean up ASR session
       if (asrSession) { asrSession.destroy(); asrSession = null; }
-      // Reject all pending answers
-      for (const [, { reject }] of pendingAnswers) {
-        reject(new Error('WebSocket connection closed'));
+      // Resolve pending answers with auto-answer instead of rejecting.
+      // Rejecting causes the executeApiTask to throw, killing the entire task.
+      // Auto-answering lets Claude proceed autonomously until the user can
+      // re-engage (they'll see the pending question again after WS resume).
+      for (const [toolUseId, { resolve }] of pendingAnswers) {
+        wsLogger.info({ toolUseId }, 'WS disconnected: auto-answering pending question');
+        const autoAnswer = JSON.stringify({ answers: { _ws_disconnect: 'WebSocket disconnected, please decide on your own and proceed.' } });
+        resolve(autoAnswer);
       }
       pendingAnswers.clear();
     });
@@ -493,6 +499,56 @@ async function handleChat(
   }
 
   logger.info({ botName, chatId, textLength: text.length }, 'WS chat request');
+
+  // Handle slash commands that should not be forwarded to Claude as prompts.
+  // The bridge's handleMessage() routes these through CommandHandler, but the
+  // Web bot uses NullSender which silently discards sendTextNotice results.
+  // Instead, we handle them here and send the response directly via WebSocket.
+  if (text.startsWith('/')) {
+    const [cmd] = text.trim().split(/\s+/);
+    const cmdLower = cmd.toLowerCase();
+    const sessionManager = bot.bridge.getSessionManager();
+
+    if (cmdLower === '/reset') {
+      sessionManager.resetSession(chatId);
+      sendMessage(ws, { type: 'command_result', chatId, command: '/reset', message: 'Session reset. Conversation cleared, working directory preserved.' });
+      return;
+    }
+
+    if (cmdLower === '/stop') {
+      const stopped = bot.bridge.stopChatTask(chatId);
+      sendMessage(ws, { type: 'command_result', chatId, command: '/stop', message: stopped ? 'Current task has been aborted.' : 'No running task to stop.' });
+      return;
+    }
+
+    if (cmdLower === '/help') {
+      const lines = [
+        '**Available Commands:**',
+        '`/reset` - Clear session, start fresh',
+        '`/stop` - Abort current running task',
+        '`/status` - Show current session info',
+        '`/help` - Show this help message',
+        '',
+        'Any other `/xxx` command will be sent to Claude as a prompt.',
+      ];
+      sendMessage(ws, { type: 'command_result', chatId, command: '/help', message: lines.join('\n') });
+      return;
+    }
+
+    if (cmdLower === '/status') {
+      const session = sessionManager.getSession(chatId);
+      const lines = [
+        `**Engine:** ${session.engine ?? 'default'}`,
+        `**Model:** ${session.model ?? 'default'}`,
+        `**Session ID:** ${session.sessionId ?? 'none'}`,
+        `**CWD:** ${session.workingDirectory ?? 'default'}`,
+      ];
+      sendMessage(ws, { type: 'command_result', chatId, command: '/status', message: lines.join('\n') });
+      return;
+    }
+
+    // Unrecognized /xxx commands fall through to Claude as a prompt
+  }
 
   try {
     await bot.bridge.executeApiTask({
@@ -651,14 +707,14 @@ async function handleGroupChat(
 
   const group = groupManager.get(groupId);
   if (!group) {
-    sendMessage(ws, { type: 'error', chatId, error: `Group not found: ${groupId}` });
+    sendMessage(ws, { type: 'error', chatId, messageId: clientMessageId, error: `Group not found: ${groupId}` });
     return;
   }
 
   // Parse @mention to route to specific bot
   const mentionMatch = text.match(/^@(\S+)\s+([\s\S]*)$/);
   if (!mentionMatch) {
-    sendMessage(ws, { type: 'error', chatId, error: 'In group chat, use @botName to address a specific bot' });
+    sendMessage(ws, { type: 'error', chatId, messageId: clientMessageId, error: 'In group chat, use @botName to address a specific bot' });
     return;
   }
 
@@ -666,13 +722,13 @@ async function handleGroupChat(
   const prompt = mentionMatch[2].trim();
 
   if (!group.members.includes(targetBot)) {
-    sendMessage(ws, { type: 'error', chatId, error: `Bot "${targetBot}" is not a member of this group` });
+    sendMessage(ws, { type: 'error', chatId, messageId: clientMessageId, error: `Bot "${targetBot}" is not a member of this group` });
     return;
   }
 
   const bot = registry.get(targetBot);
   if (!bot) {
-    sendMessage(ws, { type: 'error', chatId, error: `Bot not found: ${targetBot}` });
+    sendMessage(ws, { type: 'error', chatId, messageId: clientMessageId, error: `Bot not found: ${targetBot}` });
     return;
   }
 
@@ -697,17 +753,24 @@ async function handleGroupChat(
       groupMembers: group.members,
       groupId,
       onUpdate: (state: CardState, bridgeMessageId: string, final: boolean) => {
-        if (ws.readyState !== WebSocket.OPEN) return;
         const msgId = clientMessageId || bridgeMessageId;
-        const msgType = final ? 'complete' : 'state';
-        // Broadcast to all subscribers of this group chat using the user-facing chatId
-        subscriptions.broadcast(chatId, {
-          type: msgType,
-          chatId,
-          messageId: msgId,
-          state,
-          botName: targetBot,
-        });
+        // Cache state under both chatIds for reconnection recovery:
+        // botChatId for internal lookups, user-facing chatId for client resume
+        cacheState(botChatId, msgId, state, final ? 'complete' : 'state');
+        cacheState(chatId, msgId, state, final ? 'complete' : 'state');
+
+        // Broadcast via subscriptions so messages reach the client even after
+        // reconnect (the captured `ws` may be stale). Same pattern as single chat.
+        const msg = final
+          ? { type: 'complete' as const, chatId, messageId: msgId, state, botName: targetBot }
+          : { type: 'state' as const, chatId, messageId: msgId, state, botName: targetBot };
+        const subscribers = subscriptions?.getSubscribers(chatId);
+        if (subscribers && subscribers.size > 0) {
+          subscriptions.broadcast(chatId, msg);
+        } else if (ws.readyState === WebSocket.OPEN) {
+          // Fallback: direct send if no subscribers (shouldn't happen normally)
+          sendMessage(ws, msg);
+        }
       },
       onQuestion: (question: PendingQuestion): Promise<string> => {
         return new Promise<string>((resolve, reject) => {

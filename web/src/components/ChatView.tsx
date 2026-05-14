@@ -240,6 +240,25 @@ export function ChatView() {
       return;
     }
 
+    // Slash commands handled server-side via command_result (no thinking message)
+    if (text.startsWith('/') && !hasFiles) {
+      const cmd = text.trim().split(/\s+/)[0].toLowerCase();
+      if (cmd === '/reset' || cmd === '/help' || cmd === '/status') {
+        addMessage(sessionId, {
+          id: generateId(), type: 'user', text,
+          timestamp: Date.now(),
+        });
+        send({
+          type: 'chat',
+          botName: activeBotName || 'default',
+          chatId: sessionId,
+          text,
+          messageId: '',
+        });
+        return;
+      }
+    }
+
     // Upload files first if any
     let fileInfo = '';
     let attachments: FileAttachment[] = [];

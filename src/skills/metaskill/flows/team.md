@@ -21,7 +21,7 @@ If the user's request is empty or unclear, use `AskUserQuestion` to ask the user
 ├── AGENTS.md                          # Codex orchestration hub (same content or symlink)
 ├── .mcp.json                          # MCP server config
 └── .claude/
-    ├── agents/
+    ├── agents/                        # ⚠️ MUST be .claude/agents/ — NOT .codebuddy/agents/
     │   ├── code-reviewer.md           # Required: quality gate
     │   ├── <specialist-1>.md
     │   └── <specialist-2>.md
@@ -224,6 +224,8 @@ mm update <doc-id> -c "New content"  # Update existing doc
 ```
 
 ### File 2: .claude/agents/ (3-5 agent files)
+
+> **CRITICAL: Agent files MUST be written to `.claude/agents/<name>.md` — NOT `.codebuddy/agents/` or any other path.** The Claude Code engine auto-discovers agents ONLY from `.claude/agents/`. Writing to any other directory means agents will never be loaded.
 
 Create each agent as `.claude/agents/<name>.md`. Note: there is NO tech-lead agent — CLAUDE.md itself serves as the orchestrator.
 
