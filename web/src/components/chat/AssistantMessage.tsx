@@ -1,14 +1,56 @@
 /* ---- Assistant Message View ---- */
 
-import { useState, useCallback, type ReactNode } from 'react';
+import { useState, useCallback, useRef, type ReactNode, type ReactElement } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import type { CardState, ChatMessage, FileAttachment, ToolCall } from '../../types';
-import { IconCheck, IconChevronDown, IconXCircle, IconTool } from './icons';
+import { IconCheck, IconChevronDown, IconXCircle, IconTool, IconCopy } from './icons';
 import { FileAttachmentCard } from './FileAttachmentCard';
-import { CodeBlock } from './CodeBlock';
 import styles from '../ChatView.module.css';
+
+/* ---- Code Block with syntax highlighting and copy ---- */
+
+function HighlightedCodeBlock({
+  language,
+  children,
+}: {
+  language: string;
+  children: ReactNode;
+}) {
+  const [copied, setCopied] = useState(false);
+  const codeRef = useRef<HTMLElement>(null);
+
+  const handleCopy = useCallback(() => {
+    // Extract text content from the highlighted code element
+    const textContent = codeRef.current?.textContent || '';
+    navigator.clipboard.writeText(textContent).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  }, []);
+
+  return (
+    <div className={styles.codeBlock}>
+      <div className={styles.codeBlockHeader}>
+        <span className={styles.codeBlockLang}>{language || 'code'}</span>
+        <button
+          className={`${styles.codeBlockCopy} ${copied ? styles.codeBlockCopied : ''}`}
+          onClick={handleCopy}
+        >
+          {copied ? <><IconCheck /> Copied</> : <><IconCopy /> Copy</>}
+        </button>
+      </div>
+      <div className={styles.codeBlockBody}>
+        <pre>
+          <code ref={codeRef} className={language ? `language-${language}` : ''}>
+            {children}
+          </code>
+        </pre>
+      </div>
+    </div>
+  );
+}
 
 /* ---- Tool Calls display ---- */
 
@@ -130,15 +172,17 @@ export function AssistantMessageView({ msg, onAnswer, onPreview }: AssistantMess
     code(props: any) {
       const { children, className, node: _node, ...rest } = props;
       const match = /language-(\w+)/.exec(className || '');
-      const isBlock =
-        typeof children === 'string' && children.includes('\n');
-      if (isBlock || match) {
-        return (
-          <CodeBlock language={match?.[1] || ''}>
-            {String(children).replace(/\n$/, '')}
-          </CodeBlock>
-        );
+      // Check if this is a code block (has language or multiline content)
+      // rehypeHighlight transforms code blocks into React elements, so children
+      // may be an array of span elements rather than a string
+      const isBlock = match || (Array.isArray(children) && children.length > 0) ||
+        (typeof children === 'string' && children.includes('\n'));
+
+      if (isBlock) {
+        const language = match?.[1] || '';
+        return <HighlightedCodeBlock language={language}>{children}</HighlightedCodeBlock>;
       }
+      // Inline code
       return (
         <code className={className} {...rest}>
           {children}
