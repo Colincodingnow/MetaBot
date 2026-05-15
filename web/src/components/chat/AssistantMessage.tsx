@@ -7,6 +7,7 @@ import rehypeHighlight from 'rehype-highlight';
 import type { BackgroundEvent, CardState, ChatMessage, FileAttachment, ToolCall } from '../../types';
 import { IconCheck, IconChevronDown, IconXCircle, IconTool, IconCopy, IconSpinner, IconStopFilled, IconBroadcast } from './icons';
 import { FileAttachmentCard } from './FileAttachmentCard';
+import { ResponseHistory } from './ResponseHistory';
 import styles from '../ChatView.module.css';
 
 /* ---- Code Block with syntax highlighting and copy ---- */
@@ -278,6 +279,14 @@ export function AssistantMessageView({ msg, onAnswer, onPreview }: AssistantMess
         <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 10, fontFamily: 'var(--font-mono)' }}>
           {`${(state.durationMs / 1000).toFixed(1)}s`}
         </div>
+      )}
+      {/* Response history timeline - show during streaming and when complete */}
+      {msg.meta?.responseSnapshots && msg.meta.responseSnapshots.length >= 1 && (
+        <ResponseHistory
+          snapshots={msg.meta.responseSnapshots}
+          currentText={state.responseText}
+          isStreaming={state.status !== 'complete' && state.status !== 'error'}
+        />
       )}
       {/* Output file attachments */}
       {msg.attachments && msg.attachments.length > 0 && (

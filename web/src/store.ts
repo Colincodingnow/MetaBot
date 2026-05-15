@@ -11,6 +11,7 @@ import type {
   ChatGroup,
   ChatMessage,
   ChatSession,
+  ResponseTextSnapshot,
   ServerSession,
   ServerSessionMessage,
   Theme,
@@ -64,6 +65,43 @@ export interface TeamStatus {
 
 function generateId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+/* ---- responseText snapshot helpers ---- */
+
+const SNAPSHOT_THRESHOLD_CHARS = 200;
+const SNAPSHOT_MIN_INTERVAL_MS = 500;
+
+function shouldSaveSnapshot(
+  currentText: string,
+  lastSnapshot: ResponseTextSnapshot | undefined,
+  newStatus: string,
+): { save: boolean; reason: ResponseTextSnapshot['reason'] | null } {
+  if (!currentText || currentText.length === 0) {
+    return { save: false, reason: null };
+  }
+  // If already have a complete snapshot, don't save another
+  if (lastSnapshot?.reason === 'complete') {
+    return { save: false, reason: null };
+  }
+  // Skip if text is identical to last snapshot
+  if (lastSnapshot && lastSnapshot.text === currentText) {
+    return { save: false, reason: null };
+  }
+  if (newStatus === 'complete') {
+    return { save: true, reason: 'complete' };
+  }
+  if (!lastSnapshot) {
+    return { save: true, reason: 'increment' };
+  }
+  const deltaChars = currentText.length - lastSnapshot.text.length;
+  if (deltaChars >= SNAPSHOT_THRESHOLD_CHARS) {
+    const timeSinceLast = Date.now() - lastSnapshot.timestamp;
+    if (timeSinceLast >= SNAPSHOT_MIN_INTERVAL_MS) {
+      return { save: true, reason: 'increment' };
+    }
+  }
+  return { save: false, reason: null };
 }
 
 function persistSessions(sessions: Map<string, ChatSession>) {
@@ -300,11 +338,42 @@ export const useStore = create<AppStore>((set, get) => ({
     const session = sessions.get(sessionId);
     if (!session) return;
 
-    const messages = session.messages.map((m) =>
-      m.id === messageId
-        ? { ...m, state, text: state.responseText || m.text, ...(botName ? { botName } : {}) }
-        : m,
-    );
+    const messages = session.messages.map((m) => {
+      if (m.id !== messageId) return m;
+
+      // Non-assistant messages: just update state
+      if (m.type !== 'assistant') {
+        return { ...m, state, text: state.responseText || m.text, ...(botName ? { botName } : {}) };
+      }
+
+      // Assistant messages: handle responseText snapshots
+      const prevMeta = m.meta;
+      const prevSnapshots = prevMeta?.responseSnapshots ?? [];
+      const lastSnapshot = prevSnapshots.length > 0 ? prevSnapshots[prevSnapshots.length - 1] : undefined;
+
+      let newSnapshots = prevSnapshots;
+      if (state.responseText && state.responseText.length > 0) {
+        const { save, reason } = shouldSaveSnapshot(state.responseText, lastSnapshot, state.status);
+        if (save && reason) {
+          const snapshot: ResponseTextSnapshot = {
+            timestamp: Date.now(),
+            text: state.responseText,
+            reason,
+            deltaChars: lastSnapshot ? state.responseText.length - lastSnapshot.text.length : state.responseText.length,
+          };
+          newSnapshots = [...prevSnapshots, snapshot];
+        }
+      }
+
+      const newMeta = { ...prevMeta, responseSnapshots: newSnapshots };
+      return {
+        ...m,
+        state,
+        text: state.responseText || m.text,
+        meta: newMeta,
+        ...(botName ? { botName } : {}),
+      };
+    });
     sessions.set(sessionId, { ...session, messages, updatedAt: Date.now() });
     persistSessions(sessions);
     set({ sessions });

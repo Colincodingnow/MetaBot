@@ -244,13 +244,8 @@ export class StreamProcessor {
     }
 
     if (event.type === 'content_block_start') {
-      const block = event.content_block;
-      if (block?.type === 'tool_use' && block.name) {
-        this.addToolCall(block.name, undefined);
-      }
-      if (block?.type === 'text') {
-        // Reset for new text block
-      }
+      // Don't add tool call here - processAssistantMessage handles it
+      // to avoid duplicates when both stream_event and assistant message arrive
     } else if (event.type === 'content_block_delta') {
       const delta = event.delta;
       if (delta?.type === 'text_delta' && delta.text) {

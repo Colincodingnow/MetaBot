@@ -68,6 +68,19 @@ export interface FileAttachment {
   path: string;    // server absolute path — for Claude to read
 }
 
+/** Snapshot of responseText at a point in time during streaming. */
+export interface ResponseTextSnapshot {
+  timestamp: number;
+  text: string;
+  reason: 'increment' | 'complete';
+  deltaChars?: number;
+}
+
+/** Metadata for assistant messages (history snapshots, etc). */
+export interface AssistantMessageMeta {
+  responseSnapshots: ResponseTextSnapshot[];
+}
+
 export interface ChatMessage {
   id: string;
   type: 'user' | 'assistant' | 'system';
@@ -77,6 +90,8 @@ export interface ChatMessage {
   attachments?: FileAttachment[];
   /** In group chats, which bot sent this message. */
   botName?: string;
+  /** Assistant message metadata (history snapshots). */
+  meta?: AssistantMessageMeta;
 }
 
 export interface ChatSession {
